@@ -1350,7 +1350,7 @@ function viewHome() {
         ${dailyQ.opts.map((o,i)=>`<button class="opt-btn en" ${dailyDone?'disabled':''} onclick="answerDaily(${i}, ${dailyQ.a}, ${jsStr(dailyQ.exp)}, ${jsStr(dailyQ.cat)})"><span>${String.fromCharCode(65+i)}.</span> ${esc(o)}</button>`).join('')}
       </div>
       <div id="daily-feedback" style="margin-top:10px;font-size:13.5px;font-weight:700">
-        ${dailyDone ? `<span style="color:var(--success)">✅ ${t('أحسنت! أكملت تحدي اليوم بنجاح.','Great job! You completed today's challenge.')}</span>` : ''}
+        ${dailyDone ? `<span style="color:var(--success)">✅ ${t('أحسنت! أكملت تحدي اليوم بنجاح.',`Great job! You completed today's challenge.`)}</span>` : ''}
       </div>
     </div>
 
@@ -2559,8 +2559,7 @@ function askTutor(promptText) {
     reply = `📝 إليك سؤال تدريبي سريع (${q.cat} - ${q.lvl}):
 
 ${q.q}
-${q.opts.map((o,i)=>`${String.fromCharCode(65+i)}) ${o}`).join('
-')}
+${q.opts.map((o,i)=>`${String.fromCharCode(65+i)}) ${o}`).join('\n')}
 
 ✅ الإجابة الصحيحة: ${q.opts[q.a]}
 💡 الشرح: ${q.exp}`;
@@ -2600,8 +2599,7 @@ ${q.opts.map((o,i)=>`${String.fromCharCode(65+i)}) ${o}`).join('
     ];
     const hits = rules.filter(([rx]) => rx.test(promptText)).map(r => '• ' + r[1]);
     reply = hits.length ? `🔍 تم فحص الجملة واكتشاف الملاحظات التالية:
-${hits.join('
-')}`
+${hits.join('\n')}`
       : `✅ لم أرصد خطأً شائعاً واضحاً في الصياغة. تأكد من توافق الفاعل والفعل ومناسبة الزمن للظرف الزمني.`;
   } else {
     const ts = DATA.tenses.find(x => low.includes(x.name.toLowerCase()) || low.includes(x.ar));
@@ -2620,8 +2618,7 @@ ${ts.descAr}
 ${gr.summary}
 
 📌 أبرز القواعد:
-${gr.rules.slice(0,4).map(r=>'• '+r).join('
-')}
+${gr.rules.slice(0,4).map(r=>'• '+r).join('\n')}
 
 💬 مثال: ${gr.examples[0].en}
 ⚠️ تجنّب: ${gr.mistake}`;
@@ -2718,7 +2715,7 @@ function viewTeacher() {
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
           <div>
             <h3>👥 ${t('سجل الطلاب وبيانات الدخول (تعديل فوري واستعادة الحسابات)','Student Accounts & Login Credentials Manager')}</h3>
-            <p style="font-size:13px;color:var(--muted)">${t('يمكنك الاطلاع على اسم المستخدم وكلمة المرور لكل طالب، وتعديل أي خطأ أو إعادة تعيين كلمة المرور إذا نسيها الطالب.','View every student's login credentials, fix typos, or reset forgotten passwords immediately.')}</p>
+            <p style="font-size:13px;color:var(--muted)">${t('يمكنك الاطلاع على اسم المستخدم وكلمة المرور لكل طالب، وتعديل أي خطأ أو إعادة تعيين كلمة المرور إذا نسيها الطالب.',`View every student's login credentials, fix typos, or reset forgotten passwords immediately.`)}</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap" class="no-print">
             <input class="input" style="width:220px" value="${esc(STATE.studentSearchQuery)}" placeholder="${t('ابحث بالاسم أو اسم المستخدم...','Search student...')}" oninput="STATE.studentSearchQuery=this.value;renderView()">
@@ -2959,8 +2956,7 @@ function exportCSV() {
       const sw = getStudentStrengthWeakness(s);
       return [s.fullName, s.grade, s.username, s.password, s.loginCount||0, s.lastLogin||'', s.xp||0, s.totalAnswered||0, s.correctCount||0, acc, (s.examsHistory||[]).length, sw.strong, sw.weak];
     })];
-  const csv = '﻿' + rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('
-');
+  const csv = '﻿' + rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
   const blob = new Blob([csv], {type: 'text/csv;charset=utf-8;'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = 'English_Learning_Hub_Students_Report.csv'; a.click();
