@@ -699,7 +699,14 @@ async function pullCloudDB() {
         updateHeaderStats();
         if (STATE.view === 'teacher' || STATE.view === 'home') renderView();
       } else {
-        renderAuthScreen();
+        // Only update the bottom live stats counter without clearing input fields!
+        const stEl = document.getElementById('auth-live-stats');
+        if (stEl) {
+          stEl.textContent = t(
+            `الطلاب المسجلون حالياً: ${DB.students.length} • إجمالي مرات الدخول: ${DB.totalPlatformLogins}`,
+            `Registered Students: ${DB.students.length} • Total Logins: ${DB.totalPlatformLogins}`
+          );
+        }
       }
     }
   } catch (err) {
@@ -1101,15 +1108,15 @@ function renderAuthScreen() {
         <div id="auth-err" style="margin-top:12px;font-size:13px;font-weight:700;color:var(--danger);text-align:center"></div>
       </div>
     </div>
-    <div style="margin-top:16px;font-size:12.5px;color:var(--muted);text-align:center">
+    <div id="auth-live-stats" style="margin-top:16px;font-size:12.5px;color:var(--muted);text-align:center">
       ${t(`الطلاب المسجلون حالياً: ${DB.students.length} • إجمالي مرات الدخول: ${DB.totalPlatformLogins}`,`Registered Students: ${DB.students.length} • Total Logins: ${DB.totalPlatformLogins}`)}
     </div>`;
 }
 
 async function handleStudentLogin() {
-  await pullCloudDB();
   const u = (document.getElementById('sl-user').value || '').trim().toLowerCase();
   const p = (document.getElementById('sl-pass').value || '').trim();
+  await pullCloudDB();
   const errEl = document.getElementById('auth-err');
   if (!u || !p) { errEl.textContent = t('الرجاء إدخال اسم المستخدم وكلمة المرور','Please enter username and password'); return; }
   const st = DB.students.find(s => s.username.toLowerCase() === u && s.password === p);
@@ -1136,11 +1143,11 @@ async function handleStudentLogin() {
 }
 
 async function handleStudentRegister() {
-  await pullCloudDB();
   const fullName = (document.getElementById('sr-name').value || '').trim();
   const grade = document.getElementById('sr-grade').value;
   const username = (document.getElementById('sr-user').value || '').trim();
   const password = (document.getElementById('sr-pass').value || '').trim();
+  await pullCloudDB();
   const errEl = document.getElementById('auth-err');
 
   if (fullName.length < 3) { errEl.textContent = t('الرجاء إدخال الاسم الكامل بشكل صحيح','Please enter your full name'); return; }
@@ -1182,6 +1189,8 @@ async function handleStudentRegister() {
 }
 
 async function handleTeacherLogin() {
+  const u = (document.getElementById('tl-user').value || '').trim().toLowerCase();
+  const p = (document.getElementById('tl-pass').value || '').trim();
   await pullCloudDB();
   const errEl = document.getElementById('auth-err');
   if (Date.now() < STATE.teacherLockUntil) {
@@ -1189,8 +1198,6 @@ async function handleTeacherLogin() {
     errEl.textContent = t(`تم إيقاف المحاولة مؤقتاً للحماية. انتظر ${sec} ثانية.`, `Locked temporarily. Wait ${sec}s.`);
     return;
   }
-  const u = (document.getElementById('tl-user').value || '').trim().toLowerCase();
-  const p = (document.getElementById('tl-pass').value || '').trim();
   if (!u || !p) { errEl.textContent = t('الرجاء إدخال بيانات المعلم','Please enter teacher credentials'); return; }
 
   const hashed = sha256(AUTH_SALT + p);
@@ -2901,7 +2908,7 @@ function viewTeacher() {
     body = `
       <div class="grid grid-2">
         <div class="card">
-          <h3 style="margin-bottom:12px">🔐 ${t('تغيير بيانات دخول المعلم','Update Teacher Login Credentials')}</h3>
+          <h3 style="margin-bottom:12px">🔐 ${t('تعديل الرقم السري واسم المستخدم للمعلم','Change Teacher Password & Username')}</h3>
           <div style="display:grid;gap:10px">
             <div><label class="field-label">${t('اسم مستخدم المعلم','Teacher Username')}</label><input id="tc-user" class="input en" value="${esc(DB.teacher.username)}"></div>
             <div><label class="field-label">${t('كلمة المرور الحالية','Current Password')}</label><input id="tc-old" type="password" class="input en" placeholder="••••••••"></div>
@@ -2930,6 +2937,7 @@ function viewTeacher() {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap" class="no-print">
         <button class="btn btn-outline btn-sm" onclick="pullCloudDB().then(()=>showToast('✅ تم تحديث بيانات الطلاب من السحابة'))">🔄 ${t('تحديث الآن','Sync Cloud')}</button>
+        <button class="btn btn-outline btn-sm" onclick="STATE.teacherTab='security';renderView()">🔐 ${t('تعديل رقمي السري','Change Password')}</button>
         <button class="btn btn-primary btn-sm" onclick="exportCSV()">📊 ${t('تصدير Excel','Export CSV')}</button>
         <button class="btn btn-accent btn-sm" onclick="window.print()">🖨️ ${t('طباعة تقرير PDF','Print Report')}</button>
       </div>
