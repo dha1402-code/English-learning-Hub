@@ -667,7 +667,73 @@ function loadDB() {
 }
 
 let DB = loadDB();
-function saveDB() { localStorage.setItem(DB_KEY, JSON.stringify(DB)); }
+
+const CLOUD_URL = "https://english-learning-hub-7af35-default-rtdb.firebaseio.com";
+let cloudSyncTimer = null;
+let isPullingCloud = false;
+
+async function pullCloudDB() {
+  if (isPullingCloud) return;
+  isPullingCloud = true;
+  try {
+    const res = await fetch(CLOUD_URL + "/elh_db.json?t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) return;
+    const remote = await res.json();
+    if (remote && typeof remote === 'object') {
+      // Merge remote data into DB cleanly (handles Firebase arrays/objects)
+      if (remote.teacher && remote.teacher.username) DB.teacher = remote.teacher;
+      if (remote.moduleHits) DB.moduleHits = { ...DB.moduleHits, ...remote.moduleHits };
+      if (typeof remote.totalPlatformLogins === 'number') DB.totalPlatformLogins = remote.totalPlatformLogins;
+      if (remote.customQuestions) {
+        DB.customQuestions = Array.isArray(remote.customQuestions) ? remote.customQuestions.filter(Boolean) : Object.values(remote.customQuestions).filter(Boolean);
+      }
+      if (remote.students) {
+        const arr = Array.isArray(remote.students) ? remote.students : Object.values(remote.students);
+        DB.students = arr.filter(Boolean);
+      } else {
+        DB.students = [];
+      }
+      localStorage.setItem(DB_KEY, JSON.stringify(DB));
+      ALL_QUESTIONS = buildFullQuestionBank();
+      if (SESSION) {
+        updateHeaderStats();
+        if (STATE.view === 'teacher' || STATE.view === 'home') renderView();
+      } else {
+        renderAuthScreen();
+      }
+    }
+  } catch (err) {
+    console.warn("Cloud pull offline:", err);
+  } finally {
+    isPullingCloud = false;
+  }
+}
+
+async function pushCloudDBNow() {
+  try {
+    await fetch(CLOUD_URL + "/elh_db.json", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(DB)
+    });
+  } catch (err) {
+    console.warn("Cloud push offline:", err);
+  }
+}
+
+function saveDB() {
+  localStorage.setItem(DB_KEY, JSON.stringify(DB));
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = setTimeout(pushCloudDBNow, 300);
+}
+
+// Auto-sync every 20 seconds when Teacher Dashboard is open
+setInterval(() => {
+  if (SESSION && SESSION.role === 'teacher' && STATE.view === 'teacher') {
+    pullCloudDB();
+  }
+}, 20000);
+
 
 let SESSION = null;
 try {
@@ -1040,7 +1106,8 @@ function renderAuthScreen() {
     </div>`;
 }
 
-function handleStudentLogin() {
+async function handleStudentLogin() {
+  await pullCloudDB();
   const u = (document.getElementById('sl-user').value || '').trim().toLowerCase();
   const p = (document.getElementById('sl-pass').value || '').trim();
   const errEl = document.getElementById('auth-err');
@@ -1068,7 +1135,8 @@ function handleStudentLogin() {
   showToast(t(`مرحباً بعودتك يا ${st.fullName}! 👋`, `Welcome back, ${st.fullName}! 👋`));
 }
 
-function handleStudentRegister() {
+async function handleStudentRegister() {
+  await pullCloudDB();
   const fullName = (document.getElementById('sr-name').value || '').trim();
   const grade = document.getElementById('sr-grade').value;
   const username = (document.getElementById('sr-user').value || '').trim();
@@ -1113,7 +1181,8 @@ function handleStudentRegister() {
   showToast(t(`🎉 أهلاً بك يا ${fullName}! تم إنشاء حسابك بنجاح.`, `🎉 Welcome ${fullName}! Account created.`));
 }
 
-function handleTeacherLogin() {
+async function handleTeacherLogin() {
+  await pullCloudDB();
   const errEl = document.getElementById('auth-err');
   if (Date.now() < STATE.teacherLockUntil) {
     const sec = Math.ceil((STATE.teacherLockUntil - Date.now())/1000);
@@ -2860,6 +2929,7 @@ function viewTeacher() {
         <h1 style="font-size:23px;margin-top:4px">${t('لوحة تحكم الأستاذ عبدالجليل بن فهد الشهري','Teacher Abduljaleel Al-Shehri Dashboard')}</h1>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap" class="no-print">
+        <button class="btn btn-outline btn-sm" onclick="pullCloudDB().then(()=>showToast('✅ تم تحديث بيانات الطلاب من السحابة'))">🔄 ${t('تحديث الآن','Sync Cloud')}</button>
         <button class="btn btn-primary btn-sm" onclick="exportCSV()">📊 ${t('تصدير Excel','Export CSV')}</button>
         <button class="btn btn-accent btn-sm" onclick="window.print()">🖨️ ${t('طباعة تقرير PDF','Print Report')}</button>
       </div>
@@ -3110,6 +3180,9 @@ window.addEventListener('DOMContentLoaded', () => {
   // Populate grades dropdown inside student edit modal
   const msGrade = document.getElementById('ms-grade');
   if (msGrade) msGrade.innerHTML = GRADES_LIST.map(g => `<option value="${g}">${g}</option>`).join('');
+
+  // Initial cloud sync from Firebase
+  pullCloudDB();
 
   // Validate existing session
   if (SESSION && SESSION.role === 'student' && !getCurrentStudent()) {
