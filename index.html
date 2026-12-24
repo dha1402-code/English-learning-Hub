@@ -427,9 +427,18 @@ tr:nth-child(even) td { background: var(--surface-2); }
   .grammar-layout { grid-template-columns: 1fr !important; }
 }
 @media print {
-  .sidebar, .topbar, .no-print { display: none !important; }
+  .sidebar, .topbar, .no-print, .toast-wrap, #auth-screen { display: none !important; }
   .main-wrap { margin: 0 !important; }
   .card { box-shadow: none !important; break-inside: avoid; }
+  body.printing-cert #app-shell, body.printing-cert #search-modal, body.printing-cert #student-modal { display: none !important; }
+  body.printing-cert #teacher-cert-modal {
+    display: flex !important; position: static !important; background: #fff !important;
+    backdrop-filter: none !important; padding: 0 !important;
+  }
+  body.printing-cert #teacher-cert-modal .modal-box {
+    max-width: 100% !important; max-height: none !important; box-shadow: none !important;
+    border: none !important; padding: 0 !important; width: 100% !important;
+  }
 }
 </style>
 </head>
@@ -531,6 +540,25 @@ tr:nth-child(even) td { background: var(--surface-2); }
           <button class="btn btn-outline" onclick="closeModal('student-modal')">إلغاء</button>
           <button class="btn btn-primary" onclick="saveStudentFromModal()">💾 حفظ التعديلات</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Teacher-Only Modal: Print Student Achievement Certificate -->
+  <div id="teacher-cert-modal" class="modal-backdrop" onclick="if(event.target===this)closeModal('teacher-cert-modal')">
+    <div class="modal-box" style="max-width:780px">
+      <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <h3>🎓 إصدار وطباعة شهادة إنجاز للطالب (للمعلم فقط)</h3>
+        <button class="btn btn-sm btn-outline" onclick="closeModal('teacher-cert-modal')">✕</button>
+      </div>
+      <div class="no-print" style="margin-bottom:14px">
+        <label class="field-label">عبارة التميز / سبب منح الشهادة (قابلة للتعديل قبل الطباعة):</label>
+        <input id="tcert-reason" class="input" oninput="updateTeacherCertReason(this.value)" placeholder="لتميزه وتفاعله وتقدمه الملحوظ في مهارات اللغة الإنجليزية">
+      </div>
+      <div id="teacher-cert-body"></div>
+      <div class="no-print" style="display:flex;justify-content:center;gap:10px;margin-top:16px">
+        <button class="btn btn-primary" onclick="printTeacherCert()">🖨️ طباعة الشهادة / حفظ PDF</button>
+        <button class="btn btn-outline" onclick="closeModal('teacher-cert-modal')">إغلاق</button>
       </div>
     </div>
   </div>
@@ -2754,6 +2782,7 @@ function viewTeacher() {
                   <td><span class="badge badge-blue">${s.xp||0} XP</span> <span class="badge badge-green">${acc}</span></td>
                   <td style="font-size:12px"><span style="color:var(--success)">▲ ${sw.strong}</span><br><span style="color:var(--danger)">▼ ${sw.weak}</span></td>
                   <td class="no-print" style="white-space:nowrap">
+                    <button class="btn btn-sm btn-accent" onclick="openTeacherCertModal('${s.id}')" title="${t('طباعة شهادة إنجاز للطالب','Print Achievement Certificate')}">🎓 ${t('شهادة','Cert')}</button>
                     <button class="btn btn-sm btn-primary" onclick="openEditStudentModal('${s.id}')">✏️ ${t('تعديل','Edit')}</button>
                     <button class="btn btn-sm btn-danger" onclick="deleteStudent('${s.id}')">🗑️</button>
                   </td>
@@ -2893,7 +2922,7 @@ function saveStudentFromModal() {
     showToast('✅ ' + t('تمت إضافة الطالب بنجاح!','Student added successfully!'));
   }
   saveDB();
-  closeModal('student-modal');
+  closeModal('student-modal'); closeModal('teacher-cert-modal');
   renderView();
 }
 
@@ -3016,9 +3045,58 @@ function runGlobalSearch(q) {
   box.innerHTML = res.slice(0,14).map(r => `<button class="opt-btn" onclick="${r.fn}"><span class="badge badge-blue">${r.type}</span> <b>${esc(r.title)}</b></button>`).join('') || `<div style="text-align:center;color:var(--muted);padding:20px">${t('لا توجد نتائج مطابقة','No matching results')}</div>`;
 }
 
+
+// Teacher-Only Certificate Issuing & Printing
+function openTeacherCertModal(stuId) {
+  if (!SESSION || SESSION.role !== 'teacher') {
+    showToast('🔒 ' + t('إصدار وطباعة الشهادات مخصص للمعلم فقط','Certificate issuing is for the teacher only'));
+    return;
+  }
+  const s = DB.students.find(x => x.id === stuId);
+  if (!s) return;
+  const lv = getLevel(s.xp || 0);
+  const acc = s.totalAnswered ? Math.round((s.correctCount / s.totalAnswered) * 100) + '%' : '—';
+  const examsCount = (s.examsHistory || []).length;
+  const defaultReason = `لتميزه وتفاعله وتقدمه الملحوظ في منصة English Learning Hub – Learn, Practice & Play`;
+  document.getElementById('tcert-reason').value = defaultReason;
+
+  document.getElementById('teacher-cert-body').innerHTML = `
+    <div style="border:8px double #0f294a;border-radius:18px;padding:34px 28px;text-align:center;background:linear-gradient(180deg,#ffffff 0%,#f0f7ff 100%);color:#0f172a;position:relative">
+      <div style="color:#ea580c;font-weight:800;font-size:13px;letter-spacing:1.2px;margin-bottom:6px" class="en">ENGLISH LEARNING HUB • CERTIFICATE OF ACHIEVEMENT</div>
+      <h2 style="color:#0f294a;font-size:30px;font-weight:800;margin:6px 0">شهادة شكر وتقدير وإنجاز</h2>
+      <p style="font-size:15px;color:#475569;margin-top:10px">تُمنح هذه الشهادة للطالب المتميز:</p>
+      <div style="font-size:30px;font-weight:800;color:#1d63b8;margin:10px 0 4px">${esc(s.fullName)}</div>
+      <div style="font-size:14px;font-weight:700;color:#64748b;margin-bottom:14px">${esc(s.grade)}</div>
+      <p id="tcert-reason-display" style="font-size:15.5px;color:#1e293b;max-width:600px;margin:0 auto 18px;line-height:1.7">${esc(defaultReason)}</p>
+      <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-bottom:24px">
+        <span style="padding:6px 14px;border-radius:99px;background:#e8f1fd;color:#1d63b8;font-size:13px;font-weight:700">المستوى: ${lv.level} (${s.xp || 0} XP)</span>
+        <span style="padding:6px 14px;border-radius:99px;background:#ecfdf5;color:#059669;font-size:13px;font-weight:700">دقة الإجابات: ${acc}</span>
+        <span style="padding:6px 14px;border-radius:99px;background:#fff3e8;color:#ea580c;font-size:13px;font-weight:700">الاختبارات المكتملة: ${examsCount}</span>
+      </div>
+      <div style="display:flex;justify-content:space-around;margin-top:24px;padding-top:16px;border-top:1.5px solid #cbd5e1;font-size:13.5px">
+        <div><b style="color:#0f294a">مقدم المبادرة / المعلم</b><br>الأستاذ عبدالجليل بن فهد الشهري</div>
+        <div><b style="color:#0f294a">التاريخ</b><br>${new Date().toLocaleDateString('ar-SA')}</div>
+      </div>
+      <div class="en" style="margin-top:14px;font-size:11.5px;color:#64748b;font-weight:700">Learn English. Build Confidence. Achieve More!</div>
+    </div>`;
+  document.getElementById('teacher-cert-modal').classList.add('show');
+}
+
+function updateTeacherCertReason(val) {
+  const el = document.getElementById('tcert-reason-display');
+  if (el) el.textContent = val;
+}
+
+function printTeacherCert() {
+  if (!SESSION || SESSION.role !== 'teacher') return;
+  document.body.classList.add('printing-cert');
+  window.print();
+  setTimeout(() => document.body.classList.remove('printing-cert'), 500);
+}
+
 document.addEventListener('keydown', e => {
   if (SESSION && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearchModal(); }
-  if (e.key === 'Escape') { closeModal('search-modal'); closeModal('student-modal'); }
+  if (e.key === 'Escape') { closeModal('search-modal'); closeModal('student-modal'); closeModal('teacher-cert-modal'); }
 });
 
 // ============================================================================
