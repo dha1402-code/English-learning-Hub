@@ -641,6 +641,7 @@ function createDefaultDB() {
     teacher: {
       username: "abduljaleel",
       passHash: "27839d637d9f8209ca63d492a550defdcbc06d056f985a8e40367b54f417bc43",
+      recoveryHash: "0e7b0d2c8ab93cd5a63e6a89859176907c27c11d4e61dcb3034984361e9d80ac",
       displayName: "الأستاذ عبدالجليل بن فهد الشهري"
     },
     students: [],
@@ -671,7 +672,12 @@ let DB = loadDB();
 const CLOUD_URL = "https://english-learning-hub-7af35-default-rtdb.firebaseio.com";
 let cloudSyncTimer = null;
 let isPullingCloud = false;
+let cloudLoadedOnce = false;
 
+// ============================================================================
+// SAFE PER-STUDENT & PER-NODE CLOUD SYNC (v3.3)
+// NEVER overwrites the entire /elh_db.json node from a student device!
+// ============================================================================
 async function pullCloudDB() {
   if (isPullingCloud) return;
   isPullingCloud = true;
@@ -680,26 +686,34 @@ async function pullCloudDB() {
     if (!res.ok) return;
     const remote = await res.json();
     if (remote && typeof remote === 'object') {
-      // Merge remote data into DB cleanly (handles Firebase arrays/objects)
-      if (remote.teacher && remote.teacher.username) DB.teacher = remote.teacher;
-      if (remote.moduleHits) DB.moduleHits = { ...DB.moduleHits, ...remote.moduleHits };
-      if (typeof remote.totalPlatformLogins === 'number') DB.totalPlatformLogins = remote.totalPlatformLogins;
+      if (remote.teacher && remote.teacher.username) {
+        DB.teacher = remote.teacher;
+        if (!DB.teacher.recoveryHash) DB.teacher.recoveryHash = "0e7b0d2c8ab93cd5a63e6a89859176907c27c11d4e61dcb3034984361e9d80ac";
+      }
+      if (remote.moduleHits && typeof remote.moduleHits === 'object') {
+        DB.moduleHits = { ...DB.moduleHits, ...remote.moduleHits };
+      }
+      if (typeof remote.totalPlatformLogins === 'number') {
+        DB.totalPlatformLogins = remote.totalPlatformLogins;
+      }
       if (remote.customQuestions) {
-        DB.customQuestions = Array.isArray(remote.customQuestions) ? remote.customQuestions.filter(Boolean) : Object.values(remote.customQuestions).filter(Boolean);
+        DB.customQuestions = Array.isArray(remote.customQuestions)
+          ? remote.customQuestions.filter(Boolean)
+          : Object.values(remote.customQuestions).filter(Boolean);
       }
       if (remote.students) {
         const arr = Array.isArray(remote.students) ? remote.students : Object.values(remote.students);
-        DB.students = arr.filter(Boolean);
+        DB.students = arr.filter(s => s && s.id && s.username);
       } else {
         DB.students = [];
       }
+      cloudLoadedOnce = true;
       localStorage.setItem(DB_KEY, JSON.stringify(DB));
       ALL_QUESTIONS = buildFullQuestionBank();
       if (SESSION) {
         updateHeaderStats();
         if (STATE.view === 'teacher' || STATE.view === 'home') renderView();
       } else {
-        // Only update the bottom live stats counter without clearing input fields!
         const stEl = document.getElementById('auth-live-stats');
         if (stEl) {
           stEl.textContent = t(
@@ -708,6 +722,8 @@ async function pullCloudDB() {
           );
         }
       }
+    } else if (remote === null) {
+      cloudLoadedOnce = true;
     }
   } catch (err) {
     console.warn("Cloud pull offline:", err);
@@ -716,22 +732,73 @@ async function pullCloudDB() {
   }
 }
 
-async function pushCloudDBNow() {
+// Save ONLY a single student to their own independent Firebase path: /elh_db/students/{id}.json
+async function pushSingleStudent(stu) {
+  if (!stu || !stu.id) return;
   try {
-    await fetch(CLOUD_URL + "/elh_db.json", {
+    await fetch(`${CLOUD_URL}/elh_db/students/${encodeURIComponent(stu.id)}.json`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(DB)
+      body: JSON.stringify(stu)
     });
   } catch (err) {
-    console.warn("Cloud push offline:", err);
+    console.warn("pushSingleStudent offline:", err);
   }
 }
 
-function saveDB() {
+async function deleteSingleStudentCloud(stuId) {
+  if (!stuId) return;
+  try {
+    await fetch(`${CLOUD_URL}/elh_db/students/${encodeURIComponent(stuId)}.json`, {
+      method: "DELETE"
+    });
+  } catch (err) {
+    console.warn("deleteSingleStudentCloud offline:", err);
+  }
+}
+
+async function pushCloudNode(path, data) {
+  try {
+    await fetch(`${CLOUD_URL}/elh_db/${path}.json`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
+  } catch (err) {
+    console.warn("pushCloudNode offline:", path, err);
+  }
+}
+
+// Safe saveDB(): saves locally, and pushes ONLY the changed student or teacher node (NEVER wipes /elh_db!)
+function saveDB(mode, payload) {
   localStorage.setItem(DB_KEY, JSON.stringify(DB));
+  if (mode === 'student' && payload) {
+    pushSingleStudent(payload);
+    return;
+  }
+  if (mode === 'teacher') {
+    pushCloudNode('teacher', DB.teacher);
+    return;
+  }
+  if (mode === 'questions') {
+    pushCloudNode('customQuestions', DB.customQuestions || []);
+    return;
+  }
+  if (mode === 'meta') {
+    pushCloudNode('moduleHits', DB.moduleHits);
+    pushCloudNode('totalPlatformLogins', DB.totalPlatformLogins || 0);
+    return;
+  }
+  // Default safe sync: push only the current logged-in student (if student), NEVER overwrite all students!
   clearTimeout(cloudSyncTimer);
-  cloudSyncTimer = setTimeout(pushCloudDBNow, 300);
+  cloudSyncTimer = setTimeout(() => {
+    const cur = getCurrentStudent();
+    if (cur) {
+      pushSingleStudent(cur);
+    }
+    pushCloudNode('moduleHits', DB.moduleHits);
+    pushCloudNode('totalPlatformLogins', DB.totalPlatformLogins || 0);
+  }, 250);
 }
 
 // Auto-sync every 20 seconds when Teacher Dashboard is open
@@ -740,7 +807,6 @@ setInterval(() => {
     pullCloudDB();
   }
 }, 20000);
-
 
 let SESSION = null;
 try {
@@ -1068,6 +1134,23 @@ function renderAuthScreen() {
         </div>
         <button class="btn btn-accent" style="width:100%;margin-top:4px" onclick="handleStudentRegister()">✨ ${t('إنشاء حساب طالب والبدء الآن','Create Student Account')}</button>
       </div>`;
+  } else if (STATE.authTab === 'teacher_recover') {
+    formHtml = `
+      <div style="display:grid;gap:11px">
+        <div style="padding:10px 13px;border-radius:12px;background:var(--primary-light);border:1px solid var(--primary);font-size:12.5px;color:var(--text);text-align:center">
+          🔑 ${t('أدخل <b>رمز الاسترداد</b> الخاص بالمعلم لإعادة تعيين كلمة المرور فوراً.','Enter your teacher <b>Recovery Code</b> to reset your password.')}
+        </div>
+        <div>
+          <label class="field-label">${t('رمز الاسترداد (Recovery Code)','Recovery Code')}</label>
+          <input id="tr-code" class="input en" placeholder="ELH-REC-...." onkeydown="if(event.key==='Enter')handleTeacherRecovery()">
+        </div>
+        <div>
+          <label class="field-label">${t('كلمة المرور الجديدة','New Password')}</label>
+          <input id="tr-newpass" type="password" class="input en" placeholder="6+ chars" onkeydown="if(event.key==='Enter')handleTeacherRecovery()">
+        </div>
+        <button class="btn btn-accent" style="width:100%;margin-top:4px" onclick="handleTeacherRecovery()">✅ ${t('استعادة الحساب وتحديث كلمة المرور','Reset Password & Sign In')}</button>
+        <button type="button" class="btn btn-sm btn-outline" style="width:100%" onclick="STATE.authTab='teacher_login';renderAuthScreen()">← ${t('العودة لدخول المعلم','Back to Teacher Login')}</button>
+      </div>`;
   } else {
     formHtml = `
       <div style="display:grid;gap:12px">
@@ -1083,6 +1166,9 @@ function renderAuthScreen() {
           <input id="tl-pass" type="password" class="input en" autocomplete="current-password" placeholder="••••••••" onkeydown="if(event.key==='Enter')handleTeacherLogin()">
         </div>
         <button class="btn btn-primary" style="width:100%;background:linear-gradient(135deg,#0f294a,#ea580c)" onclick="handleTeacherLogin()">🛡️ ${t('دخول لوحة المعلم','Sign In as Teacher')}</button>
+        <div style="text-align:center;margin-top:4px">
+          <button type="button" class="btn btn-sm btn-outline" style="font-size:12px;border:none;color:var(--primary)" onclick="STATE.authTab='teacher_recover';renderAuthScreen()">🔑 ${t('نسيت كلمة المرور؟ استعادة برمز الاسترداد','Forgot password? Use Recovery Code')}</button>
+        </div>
       </div>`;
   }
 
@@ -1133,7 +1219,8 @@ async function handleStudentLogin() {
   st.loginCount = (st.loginCount || 0) + 1;
   st.lastLogin = new Date().toISOString();
   DB.totalPlatformLogins = (DB.totalPlatformLogins || 0) + 1;
-  saveDB();
+  saveDB('student', st);
+  saveDB('meta');
 
   SESSION = { role: 'student', studentId: st.id };
   saveSession();
@@ -1179,7 +1266,8 @@ async function handleStudentRegister() {
   };
   DB.students.push(newStu);
   DB.totalPlatformLogins = (DB.totalPlatformLogins || 0) + 1;
-  saveDB();
+  saveDB('student', newStu);
+  saveDB('meta');
 
   SESSION = { role: 'student', studentId: newStu.id };
   saveSession();
@@ -1217,6 +1305,35 @@ async function handleTeacherLogin() {
     }
     errEl.textContent = t('❌ بيانات الدخول غير صحيحة. هذا القسم مخصص للمعلم فقط.','❌ Invalid credentials. Teacher access only.');
   }
+}
+
+
+async function handleTeacherRecovery() {
+  const code = (document.getElementById('tr-code').value || '').trim();
+  const newPass = (document.getElementById('tr-newpass').value || '').trim();
+  const errEl = document.getElementById('auth-err');
+  if (!code || !newPass) {
+    errEl.textContent = t('الرجاء إدخال رمز الاسترداد وكلمة المرور الجديدة','Please enter recovery code and new password');
+    return;
+  }
+  if (newPass.length < 6) {
+    errEl.textContent = t('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل','New password must be at least 6 characters');
+    return;
+  }
+  await pullCloudDB();
+  const targetHash = DB.teacher.recoveryHash || "0e7b0d2c8ab93cd5a63e6a89859176907c27c11d4e61dcb3034984361e9d80ac";
+  if (sha256(AUTH_SALT + code) !== targetHash) {
+    errEl.textContent = t('❌ رمز الاسترداد غير صحيح','❌ Invalid recovery code');
+    return;
+  }
+  DB.teacher.passHash = sha256(AUTH_SALT + newPass);
+  saveDB('teacher');
+  SESSION = { role: 'teacher' };
+  saveSession();
+  STATE.view = 'teacher';
+  STATE.teacherTab = 'security';
+  bootAppShell();
+  showToast(t('✅ تم استعادة حساب المعلم وتحديث كلمة المرور بنجاح!','✅ Password reset successfully!'));
 }
 
 function logout() {
@@ -2914,6 +3031,9 @@ function viewTeacher() {
             <div><label class="field-label">${t('كلمة المرور الحالية','Current Password')}</label><input id="tc-old" type="password" class="input en" placeholder="••••••••"></div>
             <div><label class="field-label">${t('كلمة المرور الجديدة','New Password')}</label><input id="tc-new" type="password" class="input en" placeholder="6+ chars"></div>
             <button class="btn btn-primary" onclick="updateTeacherCredentials()">🛡️ ${t('حفظ بيانات الدخول الجديدة','Save New Credentials')}</button>
+            <hr style="border:none;border-top:1px solid var(--border);margin:6px 0">
+            <div><label class="field-label">${t('رمز الاسترداد الجديد (اختياري)','New Recovery Code (Optional)')}</label><input id="tc-rec" class="input en" placeholder="e.g. MY-CODE-2026"></div>
+            <button class="btn btn-outline" onclick="updateTeacherRecoveryCode()">🔑 ${t('تحديث رمز الاسترداد','Update Recovery Code')}</button>
           </div>
         </div>
         <div class="card">
@@ -2984,22 +3104,24 @@ function saveStudentFromModal() {
     return;
   }
 
+  let savedStu = null;
   if (STATE.editingStudentId) {
     const s = DB.students.find(x => x.id === STATE.editingStudentId);
-    if (s) { s.fullName = fullName; s.grade = grade; s.username = username; s.password = password; }
+    if (s) { s.fullName = fullName; s.grade = grade; s.username = username; s.password = password; savedStu = s; }
     showToast('✅ ' + t('تم تحديث بيانات دخول الطالب بنجاح!','Student credentials updated!'));
   } else {
-    DB.students.push({
+    savedStu = {
       id: 'stu_' + Date.now() + '_' + Math.floor(Math.random()*1000),
       fullName, grade, username, password,
       createdAt: new Date().toISOString(),
       loginCount: 0, lastLogin: null, lastActiveDate: '', streak: 0, xp: 0,
       correctCount: 0, totalAnswered: 0, rightByCat: {}, wrongByCat: {},
       dailyDoneDate: '', learnedVocab: [], highScores: {}, examsHistory: []
-    });
+    };
+    DB.students.push(savedStu);
     showToast('✅ ' + t('تمت إضافة الطالب بنجاح!','Student added successfully!'));
   }
-  saveDB();
+  saveDB('student', savedStu);
   closeModal('student-modal'); closeModal('teacher-cert-modal');
   renderView();
 }
@@ -3009,7 +3131,8 @@ function deleteStudent(stuId) {
   if (!s) return;
   if (!confirm(t(`هل أنت متأكد من حذف حساب الطالب "${s.fullName}"؟`,`Delete student "${s.fullName}"?`))) return;
   DB.students = DB.students.filter(x => x.id !== stuId);
-  saveDB();
+  localStorage.setItem(DB_KEY, JSON.stringify(DB));
+  deleteSingleStudentCloud(stuId);
   showToast('🗑️ ' + t('تم حذف حساب الطالب','Student deleted'));
   renderView();
 }
@@ -3034,7 +3157,7 @@ function addCustomQuestion() {
 
 function deleteCustomQuestion(i) {
   DB.customQuestions.splice(i, 1);
-  saveDB();
+  saveDB('questions');
   ALL_QUESTIONS = buildFullQuestionBank();
   renderView();
 }
@@ -3051,9 +3174,22 @@ function updateTeacherCredentials() {
   if (newPass.length < 6) { showToast('⚠️ ' + t('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل','New password must be at least 6 chars')); return; }
   DB.teacher.username = newUser;
   DB.teacher.passHash = sha256(AUTH_SALT + newPass);
-  saveDB();
+  saveDB('teacher');
   showToast('🛡️ ' + t('تم تحديث بيانات دخول المعلم بنجاح!','Teacher credentials updated!'));
   renderView();
+}
+
+
+function updateTeacherRecoveryCode() {
+  const newRec = (document.getElementById('tc-rec').value || '').trim();
+  if (newRec.length < 6) {
+    showToast('⚠️ ' + t('رمز الاسترداد يجب أن يكون 6 أحرف/أرقام على الأقل','Recovery code must be at least 6 characters'));
+    return;
+  }
+  DB.teacher.recoveryHash = sha256(AUTH_SALT + newRec);
+  saveDB('teacher');
+  document.getElementById('tc-rec').value = '';
+  showToast('🔑 ' + t('تم تحديث رمز الاسترداد وحفظه في السحابة!','Recovery code updated!'));
 }
 
 function exportCSV() {
